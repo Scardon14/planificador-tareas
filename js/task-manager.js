@@ -1,62 +1,175 @@
-AlDia.TaskManager = class TaskManager { // Clase que administra la colección de tareas y su persistencia
-    constructor(storageKey) { // Recibe la clave de localStorage donde se guardan las tareas
-        this.storageKey = storageKey; // Guarda la clave para usarla al guardar
-        this.tasks = this.#load(); // Carga las tareas guardadas al iniciar
+// Define la clase TaskManager dentro del espacio de nombres global AlDia.
+AlDia.TaskManager = class TaskManager {
+
+    // Inicializa el administrador de tareas con una colección vacía.
+    constructor() {
+        // Almacena las tareas que se consultan desde el backend.
+        this.tasks = [];
     }
 
-    #load() { // Lee y valida las tareas guardadas (método privado)
-        const saved = AlDia.Storage.read(this.storageKey, []); // Lee el arreglo guardado
-        const validIds = AlDia.Config.STATES.map(state => state.id); // Obtiene los estados que existen actualmente
-        return (Array.isArray(saved) ? saved : []).map(item => new AlDia.Task({ // Convierte cada dato guardado en una tarea
-            ...item, // Copia todos los campos guardados
-            estado: validIds.includes(item.estado) ? item.estado : validIds[0] // Si el estado ya no existe, la manda a la primera columna
-        }));
+    // Consulta las tareas del backend y las carga en memoria.
+    async load() {
+        // Inicia un bloque para controlar posibles errores de comunicación.
+        try {
+            // Solicita al backend todas las tareas mediante la API.
+            const tasks = await AlDia.Api.getAll();
+
+            // Convierte cada objeto recibido en una instancia de AlDia.Task.
+            this.tasks = tasks.map(item => new AlDia.Task(item));
+
+            // Devuelve la colección de tareas cargadas.
+            return this.tasks;
+
+            // Captura cualquier error producido durante la consulta.
+        } catch (error) {
+            // Muestra el error en la consola para facilitar su diagnóstico.
+            console.error("Error al cargar las tareas:", error);
+
+            // Propaga el error para que app.js pueda gestionarlo.
+            throw error;
+        }
     }
 
-    #save() { // Guarda todas las tareas en localStorage (método privado)
-        AlDia.Storage.write(this.storageKey, this.tasks); // Persiste el arreglo completo
+    // Devuelve una copia de todas las tareas almacenadas en memoria.
+    getAll() {
+        // Utiliza el operador spread para no exponer el arreglo original.
+        return [...this.tasks];
     }
 
-    getAll() { // Devuelve todas las tareas
-        return [...this.tasks]; // Entrega una copia para que nadie modifique el arreglo original
+    // Devuelve únicamente las tareas que pertenecen al estado solicitado.
+    getByState(state) {
+        // Filtra las tareas comparando el estado de cada una.
+        return this.tasks.filter(task => task.estado === state);
     }
 
-    getByState(state) { // Devuelve las tareas de un estado, respetando su orden
-        return this.tasks.filter(task => task.estado === state); // Conserva solo las del estado pedido
+    // Busca una tarea utilizando su identificador.
+    find(id) {
+        // Compara los identificadores como texto para admitir IDs numéricos y strings.
+        return this.tasks.find(task => String(task.id) === String(id));
     }
 
-    find(id) { // Busca una tarea por su ID
-        return this.tasks.find(task => task.id === id); // Devuelve la tarea o undefined
+    // Crea una tarea nueva y la registra en el backend.
+    async add(data) {
+        // Construye una instancia de Task con los datos recibidos.
+        const task = new AlDia.Task(data);
+
+        // Envía la tarea al backend mediante una petición POST.
+        const createdTask = await AlDia.Api.create(task);
+
+        // Convierte la respuesta del backend en una instancia de Task.
+        const newTask = new AlDia.Task(createdTask);
+
+        // Agrega la tarea creada a la colección local en memoria.
+        this.tasks.push(newTask);
+
+        // Devuelve la tarea creada para que la interfaz pueda utilizarla.
+        return newTask;
     }
 
-    add(data) { // Crea y guarda una tarea nueva
-        const task = new AlDia.Task(data); // Construye la tarea
-        this.tasks.push(task); // La agrega al final de la lista
-        this.#save(); // Guarda el cambio
-        return task; // Devuelve la tarea creada
+    // Actualiza parcialmente una tarea existente.
+    async update(id, changes) {
+        // Busca la tarea que se desea modificar.
+        const existingTask = this.find(id);
+
+        // Comprueba si la tarea existe en la colección local.
+        if (!existingTask) {
+            // Detiene la operación si no encuentra la tarea.
+            throw new Error("No se encontró la tarea con ID: " + id);
+        }
+
+        // Envía únicamente los campos modificados mediante PATCH.
+        const updatedTask = await AlDia.Api.patch(id, changes);
+
+        // Convierte la respuesta recibida en una instancia de Task.
+        const task = new AlDia.Task(updatedTask);
+
+        // Busca la posición de la tarea que se acaba de actualizar.
+        const index = this.tasks.findIndex(item => String(item.id) === String(id));
+        
+        // Reemplaza la tarea anterior por la versión actualizada.
+        this.tasks[index] = task;
+
+        // Devuelve la tarea actualizada.
+        return task;
     }
 
-    remove(id) { // Elimina una tarea
-        const before = this.tasks.length; // Guarda la cantidad inicial
-        this.tasks = this.tasks.filter(task => task.id !== id); // Excluye la tarea indicada
-        this.#save(); // Guarda el cambio
-        return this.tasks.length < before; // Indica si se eliminó algo
+    // Elimina una tarea del backend y de la colección en memoria.
+    async remove(id) {
+        // Comprueba si la tarea existe en la colección local.
+        const existingTask = this.find(id);
+
+        // Devuelve false si la tarea no está registrada en memoria.
+        if (!existingTask) {
+            // Indica que no se encontró ninguna tarea para eliminar.
+            return false;
+        }
+
+        // Solicita al backend eliminar la tarea mediante DELETE.
+        await AlDia.Api.remove(id);
+
+        // Actualiza la colección local excluyendo la tarea eliminada.
+        this.tasks = this.tasks.filter(task => String(task.id) !== String(id));
+
+        // Devuelve true para indicar que la eliminación fue exitosa.
+        return true;
     }
 
-    isLocked(task) { // Indica si una tarea está bloqueada (completada)
-        const states = AlDia.Config.STATES; // Toma la lista de estados
-        return task.estado === states[states.length - 1].id; // Está bloqueada si ya está en el estado final
+    // Comprueba si una tarea se encuentra bloqueada por estar completada.
+    isLocked(task) {
+        // Obtiene la configuración de los estados del tablero.
+        const states = AlDia.Config.STATES;
+
+        // Compara el estado de la tarea con el último estado configurado.
+        return task.estado === states[states.length - 1].id;
     }
 
-    move(id, state, beforeId = null) { // Cambia el estado de una tarea y la ubica antes de otra (o al final)
-        const task = this.find(id); // Busca la tarea
-        if (!task || this.isLocked(task)) return false; // Detiene el método si no existe o si ya está completada
-        this.tasks = this.tasks.filter(item => item.id !== id); // La saca temporalmente de la lista
-        task.estado = state; // Actualiza su estado
-        const index = this.tasks.findIndex(item => item.id === beforeId); // Busca la posición de la tarea de referencia
-        if (index === -1) this.tasks.push(task); // Sin referencia, la coloca al final
-        else this.tasks.splice(index, 0, task); // Con referencia, la inserta justo antes de ella
-        this.#save(); // Guarda el cambio
-        return true; // Confirma que se movió
+    // Cambia el estado de una tarea y actualiza su posición en el tablero.
+    async move(id, state, beforeId = null) {
+        // Busca la tarea que se desea mover.
+        const task = this.find(id);
+
+        // Comprueba que la tarea exista y que no esté bloqueada.
+        if (!task || this.isLocked(task)) {
+            // Devuelve false cuando no se puede realizar el movimiento.
+            return false;
+        }
+
+        // Comprueba que el estado de destino exista en la configuración.
+        const validState = AlDia.Config.STATES.some(item => item.id === state);
+
+        // Detiene la operación si el estado recibido no es válido.
+        if (!validState) {
+            // Devuelve false para indicar que el estado no está permitido.
+            return false;
+        }
+
+        // Envía únicamente el nuevo estado al backend mediante PATCH.
+        const updatedTask = await AlDia.Api.patch(id, { estado: state });
+
+        // Convierte la respuesta del backend en una instancia de Task.
+        const updated = new AlDia.Task(updatedTask);
+
+        // Actualiza el estado de la tarea en memoria.
+        Object.assign(task, updated);
+
+        // Elimina temporalmente la tarea de su posición actual.
+        this.tasks = this.tasks.filter(item => String(item.id) !== String(id));
+
+        // Busca la posición de la tarea que servirá como reference.
+        const index = this.tasks.findIndex(item => String(item.id) === String(beforeId));
+
+        // Comprueba si no existe una tarea de reference.
+        if (index === -1) {
+            // Coloca la tarea al final de la colección.
+            this.tasks.push(task);
+
+            // Ejecuta esta alternativa cuando sí existe una referencia.
+        } else {
+            // Inserta la tarea antes de la posición encontrada.
+            this.tasks.splice(index, 0, task);
+        }
+
+        // Devuelve true para indicar que el movimiento fue exitoso.
+        return true;
     }
 };

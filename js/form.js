@@ -31,14 +31,24 @@ AlDia.TaskForm = (() => { // Módulo del formulario de nueva tarea (dentro de un
             stateSelect.value = presetState; // Preselecciona el estado de la columna
         });
         modalElement.addEventListener("shown.bs.modal", () => $("#nombre").focus()); // Enfoca el primer campo al terminar de abrir
-        form.addEventListener("submit", event => { // Se dispara al enviar el formulario
+        form.addEventListener("submit", async event => { // Se dispara al enviar el formulario
             event.preventDefault(); // Evita recargar la página
             const values = readValues(); // Lee los datos
             const errors = AlDia.Validator.validate(values); // Valida los datos
             showErrors(errors); // Muestra los errores si existen
             if (errors.length) return; // Detiene el envío si hay errores
-            onSubmit(values); // Entrega los datos al controlador
-            modal.hide(); // Cierra la ventana
+            // Ejecuta el guardado y espera la respuesta del backend.
+            try {
+                await onSubmit(values);
+
+                // Cierra el formulario solamente si se guardó correctamente.
+                modal.hide();
+
+            } catch (error) {
+                // El error ya fue informado por createTask().
+                // Se mantiene abierto el formulario para que el usuario pueda reintentar.
+                console.error("No se pudo guardar la tarea:", error);
+            }
         });
     }
 
