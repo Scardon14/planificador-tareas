@@ -1,6 +1,6 @@
 window.AlDia = window.AlDia || {};
 AlDia.Api = (() => {
-    const BASE_URL = "https://backend-planificador-tareas.onrender.com/api";
+    const BASE_URL = "https://backend-planificador-tareas.onrender.com/api/tasks";
     function toFrontend(task) {
         return {
             id: task.id,
